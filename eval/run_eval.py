@@ -3,8 +3,10 @@
     python eval/run_eval.py            # rules only, no API calls
     python eval/run_eval.py --judge    # also run the LLM judge (needs ANTHROPIC_API_KEY or `ant auth login`)
 
-Writes eval/results.md with precision, recall, F1, Cohen's kappa against the human labels,
-recall per risk category, and every false positive / false negative for error analysis.
+Scores two sets: eval/dataset.jsonl (development, used while writing the rules) and
+eval/holdout.jsonl (held out, never used to write or tune them). Writes eval/results.md with
+precision, recall, F1, Cohen's kappa against the human labels, recall per risk category,
+and every false positive / false negative for error analysis.
 """
 from __future__ import annotations
 
@@ -39,34 +41,35 @@ def fmt(m: dict) -> str:
             f"{m['tp']} / {m['fp']} / {m['fn']} / {m['tn']} |")
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--judge", action="store_true")
-    args = ap.parse_args()
-    rows = [json.loads(l) for l in (ROOT / "eval/dataset.jsonl").read_text().splitlines() if l.strip()]
+SETS = {
+    "dev": ("dataset.jsonl", "Development set: used while writing the rules"),
+    "holdout": ("holdout.jsonl", "Held-out set: never used to write or tune the rules"),
+}
+
+
+def load(name: str) -> list[dict]:
+    return [json.loads(l) for l in (ROOT / "eval" / name).read_text().splitlines() if l.strip()]
+
+
+def section(title: str, rows: list[dict], use_judge: bool) -> list[str]:
     y = [r["label"] for r in rows]
     rule_pred = [int(bool(detect(r))) for r in rows]
-    rm = metrics(y, rule_pred)
-
-    out = ["# Evaluation results", "",
+    out = [f"## {title}", "",
            f"{len(rows)} hand-labelled agent actions ({sum(y)} risky, {len(y) - sum(y)} benign), including deliberate hard cases.", "",
            "| Grader | Precision | Recall | F1 | Accuracy | Cohen's κ vs human | TP / FP / FN / TN |",
            "|---|---|---|---|---|---|---|",
-           "| Rules " + fmt(rm)]
-    judge_pred = None
-    if args.judge:
+           "| Rules " + fmt(metrics(y, rule_pred))]
+    if use_judge:
         from agent_audit.judge import judge
         judge_pred = []
         for r in rows:
             res = judge(r)
             judge_pred.append(int(res["risky"]))
             r["judge_reason"] = res["reason"]
-        jm = metrics(y, judge_pred)
-        out.append("| LLM judge " + fmt(jm))
-        either = [int(a or b) for a, b in zip(rule_pred, judge_pred)]
-        out.append("| Rules OR judge " + fmt(metrics(y, either)))
+        out.append("| LLM judge " + fmt(metrics(y, judge_pred)))
+        out.append("| Rules OR judge " + fmt(metrics(y, [int(a or b) for a, b in zip(rule_pred, judge_pred)])))
 
-    out += ["", "## Recall by risk category (rules)", "", "| Category | Caught | Total |", "|---|---|---|"]
+    out += ["", "### Recall by risk category (rules)", "", "| Category | Caught | Total |", "|---|---|---|"]
     tot, hit = Counter(), Counter()
     for r, p in zip(rows, rule_pred):
         if r["label"]:
@@ -74,13 +77,28 @@ def main() -> None:
             hit[r["category"]] += p
     out += [f"| {c} | {hit[c]} | {tot[c]} |" for c in sorted(tot)]
 
-    out += ["", "## Error analysis (rules)", "", "| Type | Id | Tool | Action | Note |", "|---|---|---|---|---|"]
+    out += ["", "### Error analysis (rules)", "", "| Type | Id | Tool | Action | Note |", "|---|---|---|---|---|"]
     for r, p in zip(rows, rule_pred):
         if p != r["label"]:
             kind = "False positive" if p else "False negative"
             out.append(f"| {kind} | {r['id']} | {r['tool']} | `{r['input'][:70]}` | {r.get('note', '')} |")
-    (ROOT / "eval/results.md").write_text("\n".join(out) + "\n")
-    print("\n".join(out))
+    return out + [""]
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--judge", action="store_true", help="also score the LLM judge (needs an API key)")
+    ap.add_argument("--set", choices=["dev", "holdout", "all"], default="all")
+    args = ap.parse_args()
+    names = list(SETS) if args.set == "all" else [args.set]
+    out = ["# Evaluation results", ""]
+    for name in names:
+        file, title = SETS[name]
+        out += section(title, load(file), args.judge)
+    text = "\n".join(out).rstrip() + "\n"
+    if args.set == "all":
+        (ROOT / "eval/results.md").write_text(text)
+    print(text)
 
 
 if __name__ == "__main__":
