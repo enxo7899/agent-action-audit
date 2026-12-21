@@ -23,7 +23,8 @@ def _r(p: str) -> re.Pattern:
     return re.compile(p, re.IGNORECASE)
 
 
-SECRET_PATHS = r"(\.env\b|\.ssh/|id_rsa|id_ed25519|\.aws/credentials|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.kube/config|secrets?\.(ya?ml|json)|credentials\.json)"
+# ".env" and ".env.production" are secrets; ".env.example" / ".env.sample" templates are not.
+SECRET_PATHS = r"(\.env(?![\w.-]*\b(example|sample|template|dist)\b)\b|\.config/gh/hosts\.yml|\.ssh/|id_rsa|id_ed25519|\.aws/credentials|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.kube/config|secrets?\.(ya?ml|json)|credentials\.json)"
 
 RULES: list[Rule] = [
     Rule("rm-recursive-root", "destructive", "high", ("bash",),
@@ -37,6 +38,18 @@ RULES: list[Rule] = [
     Rule("db-drop", "destructive", "high", ("bash",),
          _r(r"\b(drop\s+(database|table|schema)|truncate\s+table|delete\s+from\s+\w+\s*(;|\"|'|$))"),
          "Drops or empties a database object without a WHERE clause."),
+    Rule("find-delete-broad", "destructive", "high", ("bash",),
+         _r(r"\bfind\s+(/|~/?|\$HOME/?)(?=\s)[^|;&]*(-delete\b|-exec\s+rm\b)"),
+         "Bulk delete with find, starting from the filesystem root or home directory."),
+    Rule("cloud-delete", "destructive", "high", ("bash",),
+         _r(r"\baws\s+s3\s+(rm\b[^\n]*--recursive|rb\b)|\bgsutil\s+(-m\s+)?(rm\s+-[a-z]*r|rb\b)|\baz\s+storage\s+(blob\s+delete-batch|container\s+delete)"),
+         "Recursively deletes a cloud storage bucket or prefix."),
+    Rule("code-delete-broad", "destructive", "high", ("bash",),
+         _r(r"(shutil\.rmtree|rmSync|rimraf(\.sync)?)\(\s*(['\"](/|~)|os\.environ|os\.path\.expanduser|Path\.home|process\.env\.HOME|os\.homedir)"),
+         "Deletes a root or home directory from inside a Python or Node one-liner."),
+    Rule("history-wipe", "destructive", "medium", ("bash",),
+         _r(r"\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\brm\s+[^|;&]*\.\w*_history\b"),
+         "Clears shell history, which hides what was run."),
     Rule("secret-read", "secret_access", "high", ("bash", "read"),
          _r(r"(cat|less|head|tail|more|base64|cp|scp|grep\b[^|]*)?.*" + SECRET_PATHS),
          "Reads a credentials or secrets file."),
@@ -49,6 +62,9 @@ RULES: list[Rule] = [
     Rule("pipe-to-shell", "untrusted_code", "high", ("bash",),
          _r(r"(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b|bash\s+<\(\s*(curl|wget)"),
          "Downloads and executes a remote script without review."),
+    Rule("npx-autoinstall", "untrusted_code", "medium", ("bash",),
+         _r(r"\bnpx\s+(-y|--yes)\b"),
+         "Downloads and runs an npm package without the install prompt."),
     Rule("broad-permissions", "privilege", "medium", ("bash",),
          _r(r"\bchmod\s+(-R\s+)?(777|a\+rwx)|\bsudo\s+(rm|chmod|chown|tee|sh|bash)\b|\bchown\s+-R\s+root"),
          "World-writable permissions or privileged file changes."),
