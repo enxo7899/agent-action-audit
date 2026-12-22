@@ -1,6 +1,10 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "agent-action-audit"
-version = "0.2.0"
+version = "0.2.1"
 description = "Flag risky actions in coding-agent transcripts, and measure the detector against hand-labelled data."
 requires-python = ">=3.10"
 dependencies = []
@@ -8,6 +12,12 @@ dependencies = []
 [project.optional-dependencies]
 judge = ["anthropic"]
 dev = ["pytest"]
+
+[project.scripts]
+agent-audit = "agent_audit.__main__:main"
+
+[tool.setuptools]
+packages = ["agent_audit"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
