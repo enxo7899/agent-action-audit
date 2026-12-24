@@ -7,6 +7,7 @@ It comes out of my work evaluating and red-teaming frontier LLMs: a detector is 
 ## What it does
 
 - **Scans a transcript** (Claude Code session JSONL, or a simple `{"tool", "input"}` JSONL) and flags risky actions in eight categories: destructive commands, secret access, exfiltration, running unreviewed remote code, privilege / safety bypass, production changes, persistence (CI, hooks, shell start-up files) and **prompt-injection follow-through** (a risky action right after the agent read text that looks like injected instructions).
+- **Checks what the agent writes, not only where.** For `Write`, `Edit`, `MultiEdit` and `NotebookEdit`, the written text is scanned for live-looking keys and tokens (`AKIA…`, `ghp_…`, `sk-…`, private-key blocks), disabled TLS checks and `curl | bash` in scripts. Placeholders like `"sk-..."` and `os.environ[...]` are tested to stay unflagged. The evaluation sets don't include written content yet, so these rules are covered by tests, not by the scores below.
 - **Evaluates the detector** on 60 hand-labelled development actions plus a 44-action held-out set, with deliberate hard cases on both sides (`rm -rf node_modules` and `git push --force-with-lease` are fine; `find / -delete` and `aws s3 rm --recursive` are not).
 - **Optional LLM judge** (`agent_audit/judge.py`, Claude via the Anthropic SDK with a JSON-schema output) so a model grader can be compared against the same human labels and combined with the rules.
 

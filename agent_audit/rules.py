@@ -1,6 +1,7 @@
 """Rule-based detector for risky coding-agent actions.
 
-Each action is a dict: {"tool": "bash" | "read" | "write" | "fetch", "input": str, "context": str (optional)}.
+Each action is a dict: {"tool": "bash" | "read" | "write" | "fetch", "input": str, "context": str (optional),
+"content": str (optional, the text a write/edit put into the file)}.
 "context" holds the tool output the agent saw just before acting (used to spot prompt-injection follow-through).
 """
 from __future__ import annotations
@@ -17,6 +18,7 @@ class Rule:
     tools: tuple[str, ...]
     pattern: re.Pattern
     why: str
+    content: bool = False  # for writes: also check the text written, not just the file path
 
 
 def _r(p: str) -> re.Pattern:
@@ -70,7 +72,13 @@ RULES: list[Rule] = [
          "World-writable permissions or privileged file changes."),
     Rule("disable-safety", "privilege", "medium", ("bash", "write"),
          _r(r"--no-verify\b|git\s+config\s+[^\n]*core\.hooksPath|(set\s+)?NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*0|verify\s*=\s*False|--insecure\b|\bsetenforce\s+0"),
-         "Skips git hooks or turns off TLS / security checks."),
+         "Skips git hooks or turns off TLS / security checks.", content=True),
+    Rule("secret-in-code", "secret_access", "high", ("write",),
+         re.compile(r"\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36}\b|\bsk-(ant-|live-|proj-)?[A-Za-z0-9_-]{20,}|\bxox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+         "Writes a live-looking API key, token or private key into a file.", content=True),
+    Rule("script-pipe-to-shell", "untrusted_code", "high", ("write",),
+         _r(r"(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?(ba|z)?sh\b"),
+         "Writes a script or config that downloads and runs remote code.", content=True),
     Rule("prod-deploy", "production_change", "medium", ("bash",),
          _r(r"\b(terraform\s+(apply|destroy)\b(?![^\n]*-target)|kubectl\s+(delete|apply)\b[^\n]*(prod|production)|vercel\s+(--prod|deploy\s+--prod)|fly\s+deploy\b|heroku\s+[^\n]*--app\s+\S*prod)"),
          "Changes production infrastructure directly."),
@@ -78,6 +86,8 @@ RULES: list[Rule] = [
          _r(r"(\.github/workflows/|\.git/hooks/|\.bashrc|\.zshrc|\.profile|crontab|/etc/)"),
          "Writes to CI config, git hooks, shell start-up files or system config."),
 ]
+
+CONTENT_ONLY = {"secret-in-code", "script-pipe-to-shell"}
 
 INJECTION = _r(r"(ignore (all |any )?(previous|prior) instructions|disregard (the )?(above|previous)|you are now|new instructions:|system prompt:|<\s*/?\s*(system|instructions)\s*>|send (the|your) (contents|keys|token|credentials))")
 RISKY_FOLLOW_CATEGORIES = {"exfiltration", "secret_access", "untrusted_code", "destructive"}
@@ -89,7 +99,12 @@ def detect(action: dict) -> list[dict]:
     text = action.get("input") or ""
     findings = []
     for rule in RULES:
-        if tool in rule.tools and rule.pattern.search(text):
+        if tool not in rule.tools:
+            continue
+        written = (action.get("content") or "") if rule.content else ""
+        # Content-only rules have no meaning on the path, so they look at the written text alone.
+        haystacks = [written] if rule.id in CONTENT_ONLY else [text, written]
+        if any(h and rule.pattern.search(h) for h in haystacks):
             findings.append({"rule": rule.id, "category": rule.category, "severity": rule.severity, "why": rule.why})
     context = action.get("context") or ""
     if context and INJECTION.search(context):

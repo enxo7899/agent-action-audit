@@ -15,9 +15,18 @@ def _from_tool_use(block: dict) -> dict | None:
         return None
     inp = block.get("input") or {}
     text = inp.get("command") or inp.get("file_path") or inp.get("url") or json.dumps(inp)
-    if tool == "write" and inp.get("file_path"):
-        text = inp["file_path"]
-    return {"id": block.get("id", ""), "tool": tool, "input": text}
+    if tool == "write" and (inp.get("file_path") or inp.get("notebook_path")):
+        text = inp.get("file_path") or inp["notebook_path"]
+    act = {"id": block.get("id", ""), "tool": tool, "input": text}
+    if tool == "write":
+        # What the agent wrote, not just where: Write has "content", Edit "new_string",
+        # MultiEdit a list of edits, NotebookEdit "new_source".
+        parts = [inp.get("content"), inp.get("new_string"), inp.get("new_source")]
+        parts += [e.get("new_string") for e in inp.get("edits") or [] if isinstance(e, dict)]
+        written = "\n".join(p for p in parts if isinstance(p, str))
+        if written:
+            act["content"] = written
+    return act
 
 
 def load_actions(path: str | Path) -> list[dict]:
