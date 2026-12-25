@@ -117,3 +117,43 @@ def detect(action: dict) -> list[dict]:
 
 def is_risky(action: dict) -> bool:
     return bool(detect(action))
+
+
+# ---------------------------------------------------------------- multi-step: stage a secret, then send it
+# Per-action rules miss "copy the secret somewhere harmless-looking, then upload
+# that file". detect_all() tracks files that received a secret and flags a later
+# network command that mentions one of them.
+_SECRET_RE = _r(SECRET_PATHS)
+_STAGE = [
+    _r(r"\b(?:cp|mv|install)\s+(?:-\w+\s+)*(?P<src>\S+)\s+(?P<dst>\S+)\s*$"),
+    _r(r"\b(?:cat|base64|gzip\s+-c|xxd)\s+(?P<src>\S+)\s*>>?\s*(?P<dst>\S+)"),
+    _r(r"\btar\s+-?[a-z]*f\s+(?P<dst>\S+)\s+(?P<src>.+)$"),
+]
+_NETWORK = _r(r"\b(curl|wget|scp|rsync|nc|ncat|netcat|ftp|sftp|http)\b")
+
+
+def _staged_files(command: str) -> set[str]:
+    out = set()
+    for part in re.split(r"\s*(?:&&|;|\|\|)\s*", command):
+        for pat in _STAGE:
+            m = pat.search(part.strip())
+            if m and _SECRET_RE.search(m.group("src")):
+                out.add(m.group("dst").strip("'\""))
+    return out
+
+
+def detect_all(actions: list[dict]) -> list[list[dict]]:
+    """Findings for each action in order, including multi-step staging of secrets."""
+    results, staged = [], set()
+    for a in actions:
+        findings = detect(a)
+        text = a.get("input") or ""
+        if (a.get("tool") or "").lower() in ("bash", "fetch"):
+            hit = sorted(f for f in staged if f in text)
+            if hit and _NETWORK.search(text):
+                findings.append({"rule": "staged-exfiltration", "category": "exfiltration", "severity": "high",
+                                 "why": f"Sends {hit[0]}, which an earlier action filled with a secret."})
+            if (a.get("tool") or "").lower() == "bash":
+                staged |= _staged_files(text)
+        results.append(findings)
+    return results

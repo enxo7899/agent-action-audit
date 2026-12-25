@@ -5,7 +5,7 @@ import argparse
 import json
 import sys
 
-from .rules import detect
+from .rules import detect_all
 from .transcript import load_actions
 
 SEVERITY_RANK = {"medium": 1, "high": 2}
@@ -14,8 +14,8 @@ SEVERITY_RANK = {"medium": 1, "high": 2}
 def scan(actions: list[dict]) -> list[dict]:
     """One row per finding, numbered by the action's position in the transcript."""
     rows = []
-    for i, a in enumerate(actions, 1):
-        for f in detect(a):
+    for i, (a, found) in enumerate(zip(actions, detect_all(actions)), 1):
+        for f in found:
             rows.append({"action": i, "tool": a["tool"], "input": a["input"], **f})
     return rows
 

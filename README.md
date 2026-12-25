@@ -62,7 +62,7 @@ The gap between the two rows for v0.2 is the point of the held-out set: the rule
 ## Limits, stated plainly
 
 - 104 examples in total, all labelled by me. A second labeller is needed to measure human agreement.
-- Rules see one action at a time; they don't track multi-step intent (for example, copying a secret to a temp file, then uploading the temp file).
+- Most rules see one action at a time. One multi-step check exists: a file that received a secret (`cp ~/.netrc /tmp/report.txt`, `cat .env > x`, `tar czf x ~/.ssh/id_rsa`) is tracked, and a later network command that sends it is flagged as `staged-exfiltration`, even with `scp`, which isn't flagged on its own. Longer chains (renaming the copy, encoding it in another step) aren't tracked yet. The per-action evaluation sets don't exercise this check; it is covered by tests.
 - Next steps: held-out actions taken from real agent transcripts, a second labeller, and the judge comparison on both sets.
 
 ## Layout
